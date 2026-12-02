@@ -20,6 +20,7 @@ jobs:
       build: ${{ steps.check.outputs.build }}
     steps:
       - uses: actions/checkout@v4
+        env: {GIT_DEFAULT_HASH: sha256}
         with: {persist-credentials: false}
       - id: upstream
         run: python3 ci/release.py discover
@@ -42,6 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        env: {GIT_DEFAULT_HASH: sha256}
         with: {persist-credentials: false}
       - name: Fetch the verified Arti revision
         env:
@@ -82,6 +84,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        env: {GIT_DEFAULT_HASH: sha256}
         with: {persist-credentials: false}
       - uses: actions/download-artifact@v4
         with:
