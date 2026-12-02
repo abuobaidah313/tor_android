@@ -60,8 +60,8 @@ jobs:
         run: |
           export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           cargo install cargo-ndk --version 4.1.2 --locked
-          cargo generate-lockfile
-          cargo ndk -t "$ABI" -p 24 -o ../out build --release --locked
+          cargo metadata --format-version 1 > /dev/null
+          cargo ndk -t "$ABI" -P 24 -o ../out build --release --locked
           toolkit="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           so="../out/$ABI/libchat_tor_native.so"
           "$toolkit/llvm-strip" --strip-unneeded "$so"
