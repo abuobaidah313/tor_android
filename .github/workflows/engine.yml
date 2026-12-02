@@ -1,0 +1,107 @@
+name: Android engine release
+on:
+  schedule:
+    - cron: '27 */6 * * *'
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/engine.yml', 'ci/**', 'engine/**']
+permissions:
+  contents: read
+concurrency:
+  group: engine-publisher
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      suite: ${{ steps.upstream.outputs.suite }}
+      commit: ${{ steps.upstream.outputs.commit }}
+      version: ${{ steps.upstream.outputs.version }}
+      build: ${{ steps.check.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - id: upstream
+        run: python3 ci/release.py discover
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: engine-${{ steps.upstream.outputs.version }}-ffi1
+        run: |
+          if gh release view "$TAG" --json isDraft --jq '.isDraft' | grep -qx false; then
+            echo build=false >> "$GITHUB_OUTPUT"
+          else
+            echo build=true >> "$GITHUB_OUTPUT"
+          fi
+  build:
+    needs: verify
+    if: needs.verify.outputs.build == 'true'
+    strategy:
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a, x86_64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - name: Fetch the verified Arti revision
+        env:
+          SUITE: ${{ needs.verify.outputs.suite }}
+          REV: ${{ needs.verify.outputs.commit }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          git clone --depth 1 --branch "arti-v$SUITE" https://gitlab.torproject.org/tpo/core/arti.git upstream
+          test "$(git -C upstream rev-parse HEAD)" = "$REV"
+          python3 ci/release.py prepare "$VERSION"
+          cp upstream/Cargo.lock engine/Cargo.lock
+      - name: Build engine and check the FFI exports
+        working-directory: engine
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          cargo install cargo-ndk --version 4.1.2 --locked
+          cargo generate-lockfile
+          cargo ndk -t "$ABI" -p 24 -o ../out build --release --locked
+          toolkit="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          so="../out/$ABI/libchat_tor_native.so"
+          "$toolkit/llvm-strip" --strip-unneeded "$so"
+          "$toolkit/llvm-nm" -D --defined-only "$so" > exports.txt
+          for symbol in start stop status set_bridges outbound_port copy_onion copy_error copy_bootstrap_detail link_changed; do
+            grep -q " chat_tor_${symbol}$" exports.txt
+          done
+          mkdir ../artifacts
+          cp "$so" "../artifacts/$ABI.so"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-${{ matrix.abi }}
+          path: artifacts/*.so
+  publish:
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: engine-*
+          merge-multiple: true
+          path: out
+      - name: Sign engine manifest and publish complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_KEY: ${{ secrets.ENGINE_SIGNING_KEY }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          SUITE: ${{ needs.verify.outputs.suite }}
+          REV: ${{ needs.verify.outputs.commit }}
+        run: |
+          set -eu
+          tag="engine-$VERSION-ffi1"
+          python3 ci/manifest.py
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Android Tor engine $VERSION" --notes "Arti $SUITE ($REV), chat engine interface 1. Native engine libraries only."
+          fi
+          test "$(gh release view "$tag" --json isDraft --jq '.isDraft')" = true
+          gh release upload "$tag" out/* --clobber
+          gh release edit "$tag" --draft=false --latest
