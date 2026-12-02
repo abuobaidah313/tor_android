@@ -20,7 +20,11 @@ for abi in ABIS:
 payload = json.dumps(manifest, separators=(",", ":")).encode()
 with tempfile.TemporaryDirectory() as directory:
     key = Path(directory) / "key.pem"
-    key.write_bytes(base64.b64decode(os.environ.pop("SIGNING_KEY"), validate=True))
+    key.write_bytes(base64.b64decode(os.environ.pop("SIGNING_KEY").strip(), validate=True))
+    public_der = subprocess.check_output(["openssl", "pkey", "-in", str(key), "-pubout", "-outform", "DER"])
+    expected = base64.b64decode(Path("engine-signing-public.txt").read_text().strip(), validate=True)
+    if public_der != bytes.fromhex("302a300506032b6570032100") + expected:
+        raise ValueError("Signing key does not match the public key pinned by the app")
     message = Path(directory) / "payload"
     message.write_bytes(payload)
     signature = subprocess.check_output(["openssl", "pkeyutl", "-sign", "-rawin",
