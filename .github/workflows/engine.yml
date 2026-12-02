@@ -106,5 +106,10 @@ jobs:
             gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Android Tor engine $VERSION" --notes "Arti $SUITE ($REV), chat engine interface 1. Native engine libraries only."
           fi
           test "$(gh release view "$tag" --json isDraft --jq '.isDraft')" = true
-          gh release upload "$tag" out/* --clobber
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            digest=$(jq -r --arg abi "$abi" '.assets[$abi].sha256' out/checksums.json)
+            gh release upload "$tag" "out/$digest.so#Compatibility download ($abi)" \
+              "out/tor-engine-$abi-v$VERSION.so" --clobber
+          done
+          gh release upload "$tag" out/checksums.json out/engine.json --clobber
           gh release edit "$tag" --draft=false --latest

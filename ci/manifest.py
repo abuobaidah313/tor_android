@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import shutil
 import tempfile
 
 from release import ABIS
@@ -15,8 +16,11 @@ for abi in ABIS:
     lib = out / f"{abi}.so"
     with lib.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    manifest["assets"][abi] = {"sha256": digest, "size": lib.stat().st_size}
-    lib.rename(out / f"{digest}.so")
+    filename = f"tor-engine-{abi}-v{manifest['version']}.so"
+    manifest["assets"][abi] = {"filename": filename, "sha256": digest, "size": lib.stat().st_size}
+    lib.rename(out / filename)
+    # The first engine-only app requests the digest filename even with a newer manifest.
+    shutil.copyfile(out / filename, out / f"{digest}.so")
 payload = json.dumps(manifest, separators=(",", ":")).encode()
 with tempfile.TemporaryDirectory() as directory:
     key = Path(directory) / "key.pem"
@@ -32,3 +36,4 @@ with tempfile.TemporaryDirectory() as directory:
 envelope = {k: base64.b64encode(v).decode() for k, v in
             (("payload", payload), ("signature", signature))}
 (out / "engine.json").write_text(json.dumps(envelope))
+(out / "checksums.json").write_text(json.dumps(manifest, indent=2) + "\n")
